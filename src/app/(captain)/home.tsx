@@ -1,11 +1,10 @@
-import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import * as Haptics from 'expo-haptics';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import * as Location from 'expo-location';
 import { Redirect, router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Alert, AppState, Image, Pressable, ScrollView, StyleSheet, Vibration, View } from 'react-native';
+import { Alert, AppState, Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ReasonModal, SosButton, SosModal } from '../../components/common';
 import { Avatar, BottomModal, Button, Card, Divider, FullModal, Icon, IconButton, ListItem, Row, Screen, Sheet, T, type IconName } from '../../components/ui';
@@ -23,15 +22,21 @@ import { BatteryNotice, useBatteryNotice } from '../../components/BatteryNotice'
 import { DebtMeter } from '../../components/DebtMeter';
 import { balanceColor, creditOf } from '../../lib/balance';
 import { CAPTAIN_ACTIVE, type Offer, type Ride, type Tracking } from '../../lib/types';
-import { useAppConfig } from '../../state/appConfig';
+import { useAppConfig, useFeatures } from '../../state/appConfig';
+import { playAlert, stopAlert } from '../../lib/alertSound';
+import { setBackgroundHeartbeat } from '../../lib/bgLocation';
+import { CaptainPermissions, missingRequired, PERMISSIONS_SUPPORTED } from '../../components/CaptainPermissions';
+import { OfferSheet } from '../../components/OfferSheet';
+import { GamePopup } from '../../components/game/GamePopup';
+import { gameApi, type CaptainGame } from '../../lib/game';
+import { hideOfferOverlay, showOfferOverlay, useCaptainWidget, useFloatingBubble, useOfferOverlayActions } from '../../lib/captainNative';
+import { APP_VERSION } from '../../config';
 import { useAuth } from '../../state/auth';
 import { KEYS, storage } from '../../lib/storage';
 import { startBackgroundLocation, stopBackgroundLocation } from '../../lib/bgLocation';
 import { useSocket, useSocketEvent } from '../../state/socket';
 import { colors, fonts, radius, shadow, space } from '../../theme';
 
-/** نغمة الطلب الجديد: ثلاث رنّات (6 ثواني) وتسكت — نفس الملف المستعمل برنة إشعار قناة offers */
-const RING = require('../../../assets/yamak_ring.wav');
 
 export interface CaptainSummary {
   today: { trips: number; cash: number; commission: number; discounts: number };
@@ -75,6 +80,7 @@ export default function CaptainHome() {
 function CaptainDashboard() {
   const { t } = useTranslation();
   const cfg = useAppConfig();
+  const feats = useFeatures();
   const insets = useSafeAreaInsets();
   const { refreshMe } = useAuth();
   const { socket, reconnects } = useSocket();
@@ -89,11 +95,45 @@ function CaptainDashboard() {
     start ? { lat: start.lat, lng: start.lng, heading: start.heading } : null,
   );
   const centered = useRef(!!start);
-  const [offer, setOffer] = useState<Offer | null>(null);
+  const posRef = useRef(pos);
+  useEffect(() => {
+    posRef.current = pos;
+  }, [pos]);
+  // تطبيق 1.5.0: أكثر من طلب بنفس الوقت (السيرفر يحدد كم) والكابتن يختار
+  const [offers, setOffers] = useState<Offer[]>([]);
+  const [offerIdx, setOfferIdx] = useState(0);
+  const offer: Offer | null = offers[Math.min(offerIdx, offers.length - 1)] ?? null;
+  const dropOffer = useCallback((rideId: string) => setOffers((l) => l.filter((x) => x.rideId !== rideId)), []);
+  // سبب اختفاء الطلب (الزبون ألغى، أخذه كابتن ثاني، خلص الوقت) — يبين ثواني ويختفي
+  const [gone, setGone] = useState<string | null>(null);
+  useEffect(() => {
+    if (!gone) return;
+    const id = setTimeout(() => setGone(null), 4000);
+    return () => clearTimeout(id);
+  }, [gone]);
+  // ما بقى طلب: الصوت يسكت
+  useEffect(() => {
+    if (!offers.length) stopAlert('offer');
+  }, [offers.length]);
+  // كل كم ثانية الموقع وهو واقف بالخلفية (من السيرفر)
+  useEffect(() => setBackgroundHeartbeat(feats.captainLocationSec), [feats.captainLocationSec]);
+  // شاشة تجهيز استلام الطلبات (الصلاحيات) — تطلع أول مرة بهذا الإصدار، وقبل «متصل» إذا ناقص شي إجباري
+  const [permsOpen, setPermsOpen] = useState(false);
+  useEffect(() => {
+    if (!PERMISSIONS_SUPPORTED) return;
+    (async () => {
+      const done = await storage.get(KEYS.permsDoneVersion);
+      if (done !== APP_VERSION || (await missingRequired(feats.permissions)).length) setPermsOpen(true);
+    })().catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [ride, setRide] = useState<Ride | null>(null);
+  // نافذة الطلب الجديدة فوق الخريطة (بدون رحلة شغالة)
+  const showingOffer = !!offer && !ride;
+  const [game, setGame] = useState<CaptainGame | null>(null);
   const [tracking, setTracking] = useState<Tracking | null>(null);
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState<{ fare: number; balance: number | null } | null>(null);
+  const [done, setDone] = useState<{ fare: number; balance: number | null; commission?: number } | null>(null);
   const [modal, setModal] = useState<null | 'cancel' | 'sos'>(null);
   const [batteryOpen, closeBattery] = useBatteryNotice(online);
   const [sheetH, setSheetH] = useState(0);
@@ -121,6 +161,21 @@ function CaptainDashboard() {
     if (ride) return;
     map.current?.unfollow();
   }, [ride]);
+  // كاميرا نافذة الطلب (مثل النموذج): أول سيارتك ← الانطلاق، وبعد ثانيتين الانطلاق ← الوجهة
+  const offerCamId = offer && !ride ? offer.rideId : null;
+  useEffect(() => {
+    if (!offerCamId || !offer) return;
+    const pad = { top: insets.top + 70, bottom: 470, left: 50, right: 50 };
+    const here = posRef.current;
+    map.current?.fitTo([...(here ? [here] : []), offer.pickup], pad);
+    const id = setTimeout(() => map.current?.fitTo([offer.pickup, ...offer.stops, offer.dropoff], pad), 2200);
+    return () => {
+      clearTimeout(id);
+      const p = posRef.current;
+      if (p) map.current?.flyTo(p, 15);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offerCamId]);
 
   const [unread, setUnread] = useState(0);
   const [stale, setStale] = useState(false);
@@ -148,6 +203,7 @@ function CaptainDashboard() {
     useCallback(() => {
       loadSummary();
       loadActive();
+      gameApi.captain().then(setGame).catch(() => {});
     }, [loadSummary, loadActive]),
   );
 
@@ -226,6 +282,22 @@ function CaptainDashboard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wantBackground]);
 
+  // رجع للتطبيق: قراءة GPS جديدة فوراً (مو آخر موقع قديم) حتى الطلبات تجي من مكانه الحقيقي
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (st) => {
+      if (st !== 'active' || (!onlineRef.current && !ride)) return;
+      Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High })
+        .then((l) => {
+          const p = { lat: l.coords.latitude, lng: l.coords.longitude, heading: l.coords.heading ?? null };
+          setPos(p);
+          sendGate.current(p, true);
+          socket?.emit('captain:location', { ...p, accuracy: l.coords.accuracy });
+        })
+        .catch(() => {});
+    });
+    return () => sub.remove();
+  }, [socket, ride]);
+
   // أثناء الرحلة نرسل الموقع حتى لو الكابتن طفى الاستقبال
   useEffect(() => {
     if (ride) startWatch();
@@ -244,6 +316,11 @@ function CaptainDashboard() {
       setToggling(true);
       try {
         if (want) {
+          // الصلاحيات الإجبارية ناقصة: ما يصير «متصل» لحد ما يفعّلها
+          if (PERMISSIONS_SUPPORTED && (await missingRequired(feats.permissions)).length) {
+            setPermsOpen(true);
+            return;
+          }
           if (!(await startWatch())) return;
           const p = await currentPosition();
           await api('/api/captain/online', { body: { online: true, ...(p ? { lat: p.lat, lng: p.lng } : {}) } });
@@ -268,7 +345,7 @@ function CaptainDashboard() {
         setToggling(false);
       }
     },
-    [ride, socket, startWatch, stopWatch],
+    [ride, socket, startWatch, stopWatch, feats.permissions],
   );
 
   // نرجع لحالة الاتصال المحفوظة، ونعيد التسجيل بعد كل إعادة اتصال (لو السيرفر انعاد تشغيله)
@@ -285,11 +362,29 @@ function CaptainDashboard() {
   // ───── أحداث السيرفر ─────
 
   useSocketEvent<Offer>('ride:offer', (o) => {
-    setOffer(o);
+    setOffers((l) => [...l.filter((x) => x.rideId !== o.rideId), o]);
+    // صوت الطلب الجديد يتكرر لحد ما يقبل أو يرفض أو يخلص وقت الطلب
+    const left = Math.max(1, Math.round((new Date(o.expiresAt).getTime() - Date.now()) / 1000));
+    playAlert(feats.sounds.newRide, Math.min(feats.alertRepeatSec, left), 'offer');
+    // التطبيق بالخلفية: نافذة الطلب فوق كل التطبيقات (أو ملء الشاشة والتلفون مقفول)
+    showOfferOverlay(o, feats.floatingBubble);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
   });
-  useSocketEvent<{ rideId: string }>('ride:offer_cancelled', (d) => {
-    setOffer((o) => (o?.rideId === d.rideId ? null : o));
+  useSocketEvent<{ rideId: string; reason?: string }>('ride:offer_cancelled', (d) => {
+    setOffers((l) => {
+      if (l.some((x) => x.rideId === d.rideId)) {
+        const why =
+          d.reason === 'taken' ? 'v15.goneTaken' : d.reason === 'cancelled' ? 'v15.goneCancelled' : d.reason === 'expired' || d.reason === 'timeout' ? 'v15.goneExpired' : null;
+        if (why) setGone(t(why));
+      }
+      return l.filter((x) => x.rideId !== d.rideId);
+    });
+    hideOfferOverlay(d.rideId);
+  });
+  // «الزبون ينتظرك»: الكابتن ما تحرك باتجاه الزبون (صوت 3)
+  useSocketEvent<{ rideId: string; secondsLeft?: number }>('ride:idle_warning', () => {
+    playAlert(feats.sounds.customerWaiting, feats.alertRepeatSec, 'wait');
+    Alert.alert(t('v15.waitingTitle'), t('v15.waitingBody'), [{ text: t('common.ok'), onPress: () => stopAlert('wait') }], { cancelable: false });
   });
   useSocketEvent<Ride>('ride:update', (r) => {
     if (CAPTAIN_ACTIVE.includes(r.status)) {
@@ -298,7 +393,13 @@ function CaptainDashboard() {
     }
     setRide((cur) => {
       if (cur?.id === r.id) {
-        if (r.status === 'CANCELLED_BY_CUSTOMER') Alert.alert('', t('captain.customerCancelled'));
+        if (r.status === 'CANCELLED_BY_CUSTOMER') {
+          // الزبون ألغى: صوت 2 قوي ورسالة ما تنسد إلا بزر (حتى ما يطلع للزبون وهو ملغي)
+          playAlert(feats.sounds.customerCancelled, feats.alertRepeatSec, 'cancel');
+          Alert.alert(t('v15.cancelTitle'), t('captain.customerCancelled'), [{ text: t('common.ok'), onPress: () => stopAlert('cancel') }], {
+            cancelable: false,
+          });
+        }
         loadSummary();
         return null;
       }
@@ -324,6 +425,8 @@ function CaptainDashboard() {
       ]);
     }
     if (d.reason === 'receipt_rejected') Alert.alert('', t('captain.receipt.rejected'));
+    if (d.reason === 'ignored_offers') Alert.alert(t('v15.autoOfflineTitle'), t('v15.autoOfflineBody'));
+    if (d.reason === 'idle_misses') Alert.alert(t('v15.autoOfflineTitle'), t('v15.idleOfflineBody'));
     refreshMe();
     loadSummary();
   });
@@ -336,7 +439,7 @@ function CaptainDashboard() {
       await fn();
     } catch (err) {
       if (err instanceof ApiError && err.code === 'offer_expired') {
-        setOffer(null);
+        if (offer) dropOffer(offer.rideId);
         Alert.alert('', errorText(err));
       } else showError(err);
     } finally {
@@ -344,19 +447,53 @@ function CaptainDashboard() {
     }
   };
 
-  const accept = () =>
+  const accept = (rideId?: string) =>
     act(async () => {
-      if (!offer) return;
-      const r = await api<Ride>(`/api/captain/rides/${offer.rideId}/accept`, { body: {} });
-      setOffer(null);
+      const id = rideId ?? offer?.rideId;
+      if (!id) return;
+      stopAlert('offer');
+      hideOfferOverlay();
+      const r = await api<Ride>(`/api/captain/rides/${id}/accept`, { body: {} });
+      // قبل وحد: الباقي يرجع للسيرفر ويروح لغيره
+      setOffers([]);
+      setOfferIdx(0);
       setRide(r);
       map.current?.fitTo([r.pickup, ...(pos ? [pos] : [])], { top: 160, bottom: 380, left: 60, right: 60 });
     });
 
-  const decline = () => {
-    if (offer) api(`/api/captain/rides/${offer.rideId}/decline`, { body: {} }).catch(() => {});
-    setOffer(null);
+  const decline = (rideId?: string) => {
+    stopAlert('offer');
+    const id = rideId ?? offer?.rideId;
+    if (!id) return;
+    hideOfferOverlay(id);
+    api(`/api/captain/rides/${id}/decline`, { body: {} }).catch(() => {});
+    dropOffer(id);
   };
+
+  // نافذة الطلب فوق التطبيقات: قبول (التطبيق ينفتح على الرحلة) أو رفض
+  useOfferOverlayActions((action, rideId) => (action === 'accept' ? accept(rideId) : decline(rideId)));
+  // الفقاعة العائمة وهو «متصل» وطالع من التطبيق، والويدجت (متصل + أرباح اليوم)
+  useFloatingBubble(online, feats.floatingBubble);
+  useCaptainWidget(online, summary ? { cash: summary.today.cash, trips: summary.today.trips } : null);
+
+  /** الزبون ما طلع بعد ما انتظر (7 دقايق من السيرفر): الرحلة تنلغي بدون بحث جديد */
+  const noShow = () =>
+    Alert.alert(t('v15.noShowTitle'), t('v15.noShowConfirm'), [
+      { text: t('common.cancel'), style: 'cancel' },
+      {
+        text: t('v15.noShowBtn'),
+        style: 'destructive',
+        onPress: () =>
+          act(async () => {
+            if (!ride) return;
+            const r = await api<{ ride: Ride; cancelFee: number }>(`/api/captain/rides/${ride.id}/no-show`, { body: {} });
+            setRide(null);
+            setTracking(null);
+            loadSummary();
+            Alert.alert('', r.cancelFee > 0 ? t('v15.noShowDoneFee', { amount: iqd(r.cancelFee) }) : t('v15.noShowDone'));
+          }),
+      },
+    ]);
 
   /** خطوات الرحلة. بدون إنترنت: تنحفظ وتنرسل أول ما يرجع الاتصال، والكابتن يكمل شغله */
   const step = (path: 'en-route' | 'arrived' | 'start') =>
@@ -403,7 +540,7 @@ function CaptainDashboard() {
               Alert.alert('', t('offline.queued'));
               return;
             }
-            setDone({ fare: r.ride.fare.finalFare, balance: r.balanceOwed });
+            setDone({ fare: r.ride.fare.finalFare, balance: r.balanceOwed, commission: r.ride.fare.commission });
             setRide(null);
             setTracking(null);
             loadSummary();
@@ -429,9 +566,12 @@ function CaptainDashboard() {
     ride.stops.forEach((p, i) => markers.push({ id: `stop${i}`, kind: 'stop', ...p }));
     markers.push({ id: 'dropoff', kind: 'dropoff', ...ride.dropoff });
   } else if (offer) {
-    markers.push({ id: 'offer-pickup', kind: 'pickup', ...offer.pickup });
+    // نافذة الطلب: الانطلاق (ويا اسم) والوقفات والوجهة ومسار الرحلة على نفس الخريطة
+    markers.push({ id: 'offer-pickup', kind: 'pickup', label: t('v15.pickupTag'), ...offer.pickup });
+    offer.stops.forEach((p, i) => markers.push({ id: `offer-stop${i}`, kind: 'stop', ...p }));
+    markers.push({ id: 'offer-dropoff', kind: 'dropoff', ...offer.dropoff });
   }
-  const route = ride && tracking?.rideId === ride.id ? tracking.geometry : null;
+  const route = ride && tracking?.rideId === ride.id ? tracking.geometry : !ride && offer?.routeGeometry ? offer.routeGeometry : null;
   const debtBlocked = summary ? summary.state === 'blocked' || summary.balanceOwed >= summary.maxDebt : false;
 
   const go = (path: string) => {
@@ -442,13 +582,45 @@ function CaptainDashboard() {
   // النوافذ المشتركة بين الوجهين (طلب جديد، نهاية الرحلة، البطارية، الإلغاء، الطوارئ)
   const overlays = (
     <>
-      {/* خطوة إذن البطارية (أندرويد): حتى ما يوقف النظام إرسال الموقع والشاشة مطفية */}
-      <BatteryNotice visible={batteryOpen} onClose={closeBattery} />
+      {/* تجهيز استلام الطلبات (أندرويد): الظهور فوق التطبيقات، ملء الشاشة، البطارية، الموقع «طوال الوقت» */}
+      {PERMISSIONS_SUPPORTED ? (
+        <CaptainPermissions
+          visible={permsOpen}
+          levels={feats.permissions}
+          onClose={() => setPermsOpen(false)}
+          onReady={() => {
+            setPermsOpen(false);
+            storage.set(KEYS.permsDoneVersion, APP_VERSION).catch(() => {});
+            if (!onlineRef.current) setOnlineState(true);
+          }}
+        />
+      ) : (
+        <BatteryNotice visible={batteryOpen} onClose={closeBattery} />
+      )}
 
       {/* طلب جديد: شاشة كاملة بنمط المكالمة — رنة واهتزاز وعدّاد، ولازم يختار قبول أو رفض */}
-      <FullModal visible={!!offer}>
-        {offer ? <OfferCard offer={offer} busy={busy} onAccept={accept} onDecline={decline} onExpire={() => setOffer(null)} /> : null}
+      <FullModal visible={!!offer && !!ride}>
+        {offer ? (
+          <>
+            {offers.length > 1 ? (
+              <OfferSwitcher
+                count={offers.length}
+                index={Math.min(offerIdx, offers.length - 1)}
+                onChange={setOfferIdx}
+              />
+            ) : null}
+            <OfferCard key={offer.rideId} offer={offer} busy={busy} onAccept={() => accept()} onDecline={() => decline()} onExpire={() => dropOffer(offer.rideId)} />
+          </>
+        ) : null}
       </FullModal>
+      {gone ? (
+        <View style={[styles.goneBanner, { top: insets.top + space.md }]} pointerEvents="none">
+          <Icon name="information-outline" size={18} color={colors.white} />
+          <T v="bodyBold" color={colors.white}>
+            {gone}
+          </T>
+        </View>
+      ) : null}
 
       {/* بعد إنهاء الرحلة: المبلغ نقداً */}
       <BottomModal visible={!!done} onClose={() => setDone(null)}>
@@ -457,6 +629,15 @@ function CaptainDashboard() {
             <Icon name="check-circle" size={56} color={colors.success} />
             <T v="h2">{t('captain.collectCash')}</T>
             <T style={{ fontFamily: fonts.black, fontSize: 38, lineHeight: 54, color: colors.primaryDark }}>{iqd(done.fare)}</T>
+            {/* عدّاد الخصم: شكد انخصم عمولة من هاي الرحلة */}
+            {done.commission ? (
+              <View style={styles.deduct}>
+                <Icon name="minus-circle-outline" size={18} color={colors.danger} />
+                <T v="bodyBold" color={colors.danger}>
+                  {t('v15.deducted', { amount: iqd(done.commission) })}
+                </T>
+              </View>
+            ) : null}
             <T v="caption" color={done.balance == null ? colors.muted : balanceColor(done.balance)}>
               {done.balance == null
                 ? t('offline.queued')
@@ -544,6 +725,8 @@ function CaptainDashboard() {
             onComplete={complete}
             onCancel={() => setModal('cancel')}
             onSos={() => setModal('sos')}
+            noShowWaitMin={cfg.cancelRules?.noShowWaitMin ?? null}
+            onNoShow={noShow}
           />
         </Sheet>
 
@@ -564,8 +747,8 @@ function CaptainDashboard() {
         onMoveStart={() => setFollowPaused(true)}
       />
 
-      {/* فوق: صورتك وتقييمك · الرصيد · قائمة الخيارات */}
-      <View style={[styles.top, { top: insets.top + space.sm }]}>
+      {/* فوق: صورتك وتقييمك · الرصيد · قائمة الخيارات (تختفي وقت نافذة الطلب حتى الخريطة تبين كاملة) */}
+      <View style={[styles.top, { top: insets.top + space.sm }, showingOffer && { display: 'none' }]}>
         <Row style={{ alignItems: 'flex-start', gap: space.sm }}>
           <View style={{ alignItems: 'center', gap: 4 }}>
             <AccountCircle size={56} />
@@ -686,7 +869,8 @@ function CaptainDashboard() {
 
       {/* الشريط السفلي: مساعدة · تشغيل/إيقاف الاستقبال · المكافآت */}
       <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, space.sm) }]} onLayout={(e) => setBarH(e.nativeEvent.layout.height)}>
-        <BarItem icon="headset" label={t('captain.help')} onPress={() => openWhatsApp(cfg.captainSupportPhone ?? cfg.supportPhone, t('captain.helpText'))} />
+        {/* مساعدة: تعليم الكابتن + طلب مكالمة (ماكو رقم دعم بالتطبيق) */}
+        <BarItem icon="headset" label={t('captain.help')} onPress={() => router.push('/guide')} />
         <Pressable
           disabled={!!ride || toggling || (!online && debtBlocked)}
           onPress={() => setOnlineState(!online)}
@@ -699,8 +883,22 @@ function CaptainDashboard() {
             {online ? t('captain.open') : t('captain.closed')}
           </T>
         </Pressable>
-        <BarItem icon="trophy-outline" label={t('captain.rewards.title')} onPress={() => router.push('/captain/rewards')} />
+        <BarItem icon="trophy-outline" label={t('captain.rewards.title')} onPress={() => router.push('/game/captain')} />
       </View>
+
+      {/* نافذة الطلب فوق الخريطة (مثل النموذج): الخريطة تبين الطريق والتفاصيل تحت */}
+      {showingOffer && offer ? (
+        <OfferSheet
+          key={offer.rideId}
+          offer={offer}
+          busy={busy}
+          bottomInset={insets.bottom}
+          onAccept={() => accept()}
+          onDecline={() => decline()}
+          onExpire={() => dropOffer(offer.rideId)}
+          header={offers.length > 1 ? <OfferSwitcher count={offers.length} index={Math.min(offerIdx, offers.length - 1)} onChange={setOfferIdx} /> : null}
+        />
+      ) : null}
 
       {/* الخيارات */}
       <BottomModal visible={menuOpen} onClose={() => setMenuOpen(false)} title={t('captain.options')}>
@@ -716,8 +914,14 @@ function CaptainDashboard() {
           onPress={() => (cfg.khattiEnabled === false ? Alert.alert(t('common.comingSoon'), t('common.comingSoonBody')) : go('/khatti'))}
         />
         <ListItem icon="package-variant-closed" title={t('captain.requests')} onPress={() => Alert.alert(t('common.comingSoon'), t('common.comingSoonBody'))} />
+        <ListItem icon="gift-outline" title={t('game.captainTitle')} onPress={() => go('/game/captain')} />
+        <ListItem icon="trophy-outline" title={t('game.topTitle')} onPress={() => go('/game/top')} />
+        <ListItem icon="school" title={t('v15.guideTitle')} onPress={() => go('/guide')} />
         <ListItem icon="information-outline" title={t('about.title')} onPress={() => go('/about')} />
       </BottomModal>
+
+      {/* الصورة المنبثقة: مرة باليوم، وما تطلع ويا طلب أو رحلة */}
+      <GamePopup captain popup={game?.enabled && !game.paused ? game.popup : null} allowed={!ride && !offer && !menuOpen} />
 
       {overlays}
     </View>
@@ -750,18 +954,7 @@ function OfferCard({ offer, busy, onAccept, onDecline, onExpire }: { offer: Offe
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [offer.rideId]);
 
-  // رنة الطلب: ثلاث رنّات واهتزاز ثلاث مرات وبعدها تسكت (وتوقف فوراً بالقبول أو الرفض)
-  useEffect(() => {
-    // تشتغل حتى والجهاز على الصامت، وتخفض صوت التطبيقات الثانية بدل ما توقفها
-    setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'duckOthers' }).catch(() => {});
-    const ring = createAudioPlayer(RING);
-    ring.play();
-    Vibration.vibrate([0, 600, 1400, 600, 1400, 600]);
-    return () => {
-      Vibration.cancel();
-      ring.remove();
-    };
-  }, [offer.rideId]);
+  // الصوت (1) يشتغل ويتكرر من الشاشة الرئيسية أول ما يوصل الطلب، ويسكت بالقبول أو الرفض
   return (
     <View style={{ gap: space.md }}>
       <Row style={{ justifyContent: 'space-between' }}>
@@ -788,6 +981,17 @@ function OfferCard({ offer, busy, onAccept, onDecline, onExpire }: { offer: Offe
           <T v="small" color={colors.success}>
             {t('captain.offerDiscount', { amount: iqd(offer.discount) })}
           </T>
+        ) : null}
+        {/* صافي الكابتن والعمولة (محسوبين بالسيرفر) */}
+        {offer.net != null && offer.commission != null ? (
+          <Row gap={space.md} style={{ marginTop: 4 }}>
+            <T v="bodyBold" color={colors.success}>
+              {t('v15.net', { amount: iqd(offer.net) })}
+            </T>
+            <T v="small" color={colors.textSoft}>
+              {t('v15.commission', { amount: iqd(offer.commission) })}
+            </T>
+          </Row>
         ) : null}
       </View>
       <Row style={{ justifyContent: 'space-between' }}>
@@ -830,6 +1034,34 @@ function OfferCard({ offer, busy, onAccept, onDecline, onExpire }: { offer: Offe
   );
 }
 
+/** أكثر من طلب: «طلب 1 من 2» ويا أسهم للتنقل بينهم */
+function OfferSwitcher({ count, index, onChange }: { count: number; index: number; onChange: (i: number) => void }) {
+  const { t } = useTranslation();
+  return (
+    <Row style={styles.switcher}>
+      <IconButton name="chevron-right" flip color={colors.primary} bg={colors.primarySoft} size={40} onPress={() => onChange((index - 1 + count) % count)} />
+      <T v="bodyBold" center style={{ flex: 1 }}>
+        {t('v15.offerOf', { n: index + 1, count })}
+      </T>
+      <IconButton name="chevron-left" flip color={colors.primary} bg={colors.primarySoft} size={40} onPress={() => onChange((index + 1) % count)} />
+    </Row>
+  );
+}
+
+/** عدّاد انتظار الزبون بعد الوصول: بعده يطلع زر «الزبون ما طلع» */
+function useWaitLeft(arrivedAt: string | null | undefined, waitMin: number | null) {
+  const calc = () => (arrivedAt && waitMin ? Math.max(0, Math.round((new Date(arrivedAt).getTime() + waitMin * 60_000 - Date.now()) / 1000)) : null);
+  const [left, setLeft] = useState(calc);
+  useEffect(() => {
+    if (!arrivedAt || !waitMin) return;
+    setLeft(calc());
+    const id = setInterval(() => setLeft(calc()), 1000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [arrivedAt, waitMin]);
+  return left;
+}
+
 function ActiveRidePanel({
   ride,
   tracking,
@@ -840,6 +1072,8 @@ function ActiveRidePanel({
   onComplete,
   onCancel,
   onSos,
+  noShowWaitMin,
+  onNoShow,
 }: {
   ride: Ride;
   tracking: Tracking | null;
@@ -850,11 +1084,19 @@ function ActiveRidePanel({
   onComplete: () => void;
   onCancel: () => void;
   onSos: () => void;
+  /** قاعدة الإلغاء الجديدة: دقايق الانتظار قبل «الزبون ما طلع» (null = مطفّية) */
+  noShowWaitMin: number | null;
+  onNoShow: () => void;
 }) {
   const { t } = useTranslation();
   const s = ride.status;
   const inTrip = s === 'IN_TRIP';
   const isDelivery = ride.serviceType === 'delivery';
+  // زر الملاحة أثناء الرحلة: للوقفة أول، وبعدها للوجهة (الكابتن يكدر ينتقل للتالي)
+  const [navStop, setNavStop] = useState(0);
+  const navTarget = !inTrip ? ride.pickup : navStop < ride.stops.length ? ride.stops[navStop] : ride.dropoff;
+  const navLabel = !inTrip ? t('nav.toPickup') : navStop < ride.stops.length ? t('v15.navToStop', { n: navStop + 1 }) : t('nav.toDropoff');
+  const waitLeft = useWaitLeft(s === 'DRIVER_ARRIVED' ? ride.times.arrivedAt : null, noShowWaitMin);
   return (
     <View style={{ gap: space.md }}>
       <Row style={{ justifyContent: 'space-between' }}>
@@ -863,14 +1105,13 @@ function ActiveRidePanel({
           {ride.number ? <T v="small">#{ride.number}</T> : null}
         </View>
         {/* يفتح المسار بتطبيق ملاحة (المستخدم يختار التطبيق كل مرة) */}
-        <Pressable
-          onPress={() => openNavApp(inTrip ? ride.dropoff : ride.pickup, inTrip ? t('nav.toDropoff') : t('nav.toPickup'))}
-          style={styles.navPill}
-          hitSlop={6}
-        >
+        <Pressable onPress={() => openNavApp(navTarget, navLabel)} style={styles.navPill} hitSlop={6}>
           <Icon name="navigation-variant" size={20} color={colors.white} />
-          <T style={styles.navPillText}>{inTrip ? t('nav.toDropoff') : t('nav.toPickup')}</T>
+          <T style={styles.navPillText}>{navLabel}</T>
         </Pressable>
+        {inTrip && navStop < ride.stops.length ? (
+          <IconButton name="skip-next" flip color={colors.primary} bg={colors.primarySoft} size={40} onPress={() => setNavStop((n) => n + 1)} />
+        ) : null}
         <SosButton onTrigger={onSos} />
       </Row>
       {tracking ? (
@@ -945,6 +1186,17 @@ function ActiveRidePanel({
           </T>
         </Row>
       </Card>
+
+      {/* الزبون ما طلع: عدّاد الانتظار وبعده زر الإلغاء (بدون بحث جديد، وبرسوم على الزبون) */}
+      {s === 'DRIVER_ARRIVED' && waitLeft != null ? (
+        waitLeft > 0 ? (
+          <T v="small" center color={colors.textSoft}>
+            {t('v15.noShowIn', { time: `${Math.floor(waitLeft / 60)}:${String(waitLeft % 60).padStart(2, '0')}` })}
+          </T>
+        ) : (
+          <Button title={t('v15.noShowBtn')} kind="danger" small loading={busy} onPress={onNoShow} />
+        )
+      ) : null}
 
       {!inTrip ? <Button title={t('ride.cancelRide')} kind="ghost" small onPress={onCancel} /> : null}
     </View>
@@ -1068,6 +1320,20 @@ function CaptainTile({ icon, label, soon, onPress }: { icon: IconName; label: st
 }
 
 const styles = StyleSheet.create({
+  goneBanner: {
+    position: 'absolute',
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(20,20,30,0.88)',
+    paddingHorizontal: space.lg,
+    paddingVertical: space.sm,
+    borderRadius: radius.pill,
+    zIndex: 50,
+  },
+  deduct: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: colors.dangerSoft, paddingHorizontal: space.md, paddingVertical: 6, borderRadius: radius.md },
+  switcher: { alignItems: 'center', gap: space.sm, marginBottom: space.sm },
   capTile: {
     flex: 1,
     height: 76,

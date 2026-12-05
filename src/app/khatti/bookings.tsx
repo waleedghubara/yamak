@@ -8,6 +8,7 @@ import { freshFix, getFix } from '../../lib/location';
 import { iqd, ltr } from '../../lib/format';
 import { acceptBooking, cancelBooking, confirmBooking, declineBooking, myBookings } from '../../lib/khatti';
 import type { KhattiBooking } from '../../lib/types';
+import { KhattiTerms } from '../../components/KhattiTerms';
 import { colors, space } from '../../theme';
 
 /**
@@ -98,6 +99,7 @@ function BookingCard({ b, busy, onRun }: { b: KhattiBooking; busy: boolean; onRu
           {iqd(b.price)} {t(`khatti.unit.${b.priceUnit}`)}
         </T>
       </Row>
+      <KhattiTerms agreementDays={b.agreementDays} returnTime={b.returnTime} workDays={b.workDays} endsAt={b.endsAt} />
 
       <Divider />
 

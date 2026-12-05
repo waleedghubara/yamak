@@ -38,6 +38,10 @@ export const KEYS = {
   lang: 'yamak_lang',
   langChosen: 'yamak_lang_chosen',
   captainOnline: 'yamak_captain_online',
+  /** كل كم ثانية يرسل الكابتن موقعه وهو واقف بالخلفية (من السيرفر) */
+  bgHeartbeatSec: 'yamak_bg_heartbeat',
+  /** تطبيق 1.5.0: الكابتن كمّل شاشة تجهيز استلام الطلبات (الصلاحيات) */
+  permsDoneVersion: 'yamak_perms_done',
   /** آخر إصدار شُرحت بيه خطوة «بدون قيود للبطارية» للكابتن */
   batteryOkVersion: 'yamak_battery_ok',
 } as const;

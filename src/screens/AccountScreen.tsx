@@ -160,17 +160,21 @@ export default function AccountScreen() {
                 subtitle={!cfg.deliveryEnabled ? t('common.comingSoon') : me?.merchant ? t(`merchant.status.${me.merchant.status}`) : t('merchant.accountHint')}
                 onPress={() => (cfg.deliveryEnabled ? router.push('/merchant') : Alert.alert(t('common.comingSoon'), t('common.comingSoonBody')))}
               />
-              <ListItem icon="ticket-percent" title={t('account.discounts')} subtitle={t('account.discountsHint')} />
+              <ListItem icon="gift-outline" title={t('game.title')} subtitle={t('game.lineTitle')} onPress={() => router.push('/game')} />
+              <ListItem icon="ticket-percent" title={t('account.discounts')} subtitle={t('account.discountsHint')} onPress={() => router.push('/discounts')} />
             </>
           ) : (
             <>
               <ListItem icon="cash" title={t('captain.earnings.title')} onPress={() => router.navigate('/(captain)/earnings')} />
+              <ListItem icon="gift-outline" title={t('game.captainTitle')} subtitle={t('game.freeRidesTitle')} onPress={() => router.push('/game/captain')} />
+              <ListItem icon="trophy-outline" title={t('game.topTitle')} onPress={() => router.push('/game/top')} />
               {Platform.OS === 'android' ? (
                 <ListItem icon="battery-alert-variant-outline" title={t('battery.title')} onPress={() => setBatteryOpen(true)} />
               ) : null}
             </>
           )}
           <ListItem icon="bell-outline" title={t('notifications.title')} onPress={() => router.push('/notifications')} />
+          {IS_CAPTAIN ? <ListItem icon="school" title={t('v15.guideTitle')} onPress={() => router.push('/guide')} /> : null}
           <ListItem icon="headset" title={t('support.title')} onPress={() => router.push('/support')} />
         </Card>
 

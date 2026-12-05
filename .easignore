@@ -1,7 +1,11 @@
 node_modules
 .expo
-android
-ios
+/android
+/ios
 dist
 web-build
 *.apk
+
+# مفتاح Firebase السري (حساب الخدمة) — ما ينرفع للبناء أبداً
+*firebase-adminsdk*.json
+*service-account*.json

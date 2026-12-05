@@ -30,10 +30,13 @@ export interface NewPost {
   departAt: string;
   seats: number;
   price: number;
-  priceUnit: 'per_seat' | 'per_trip';
+  priceUnit: 'per_seat' | 'per_trip' | 'per_month';
   note?: string | null;
   captainPhotoId?: string | null;
   carPhotoId?: string | null;
+  agreementDays?: number | null;
+  returnTime?: string | null;
+  workDays?: number[] | null;
 }
 
 export const createPost = (b: NewPost) => api<KhattiPost>('/api/khatti/posts', { body: b });

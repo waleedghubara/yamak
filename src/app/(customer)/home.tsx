@@ -5,10 +5,13 @@ import { Alert, Animated, Linking, Pressable, RefreshControl, ScrollView, StyleS
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AccountCircle } from '../../components/AccountCircle';
 import { AdBanner } from '../../components/common';
+import { GamePopup } from '../../components/game/GamePopup';
+import { LineCard } from '../../components/game/LineCard';
 import { Icon, IconButton, Row, T, type IconName } from '../../components/ui';
 import { api } from '../../lib/api';
 import { iqd, ltr } from '../../lib/format';
 import { haversineKm } from '../../lib/geo';
+import { gameApi, type CustomerGame } from '../../lib/game';
 import { loadHomeFeed } from '../../lib/home';
 import { requestLocation, useMyLocation } from '../../lib/location';
 import { clearTripStatus } from '../../lib/tripStatus';
@@ -43,6 +46,8 @@ export default function HomeScreen() {
   const [stale, setStale] = useState(false);
   const [pendingRating, setPendingRating] = useState<{ id: string } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [game, setGame] = useState<CustomerGame | null>(null);
+  const [online, setOnline] = useState<number | null>(null);
   const lastAddressAt = useRef<{ lat: number; lng: number } | null>(null);
   const posRef = useRef(fix);
   useEffect(() => {
@@ -84,6 +89,7 @@ export default function HomeScreen() {
     useCallback(() => {
       load().catch(() => {});
       api<PromoBanner[]>('/api/rides/promo-banners').then(setPromos).catch(() => {});
+      gameApi.customer().then(setGame).catch(() => {});
     }, [load]),
   );
 
@@ -95,7 +101,15 @@ export default function HomeScreen() {
         const p = posRef.current;
         if (!p) return;
         api<NearbyCar[]>('/api/geo/nearby-captains', { query: { lat: p.lat, lng: p.lng } })
-          .then(setCars)
+          .then((list) => {
+            setCars(list);
+            // ماكو سيارات قريبة: نبين كم كابتن متصل بالمدينة هسه (رقم حقيقي)
+            if (!list.length) {
+              api<{ online: number | null }>('/api/geo/online-summary', { query: { lat: p.lat, lng: p.lng } })
+                .then((r) => setOnline(r.online))
+                .catch(() => {});
+            } else setOnline(null);
+          })
           .catch(() => {});
       };
       tick();
@@ -103,6 +117,10 @@ export default function HomeScreen() {
       return () => clearInterval(id);
     }, [hasPos]),
   );
+
+  useSocketEvent<{ app: string }>('game:update', (d) => {
+    if (d?.app === 'customer') gameApi.customer().then(setGame).catch(() => {});
+  });
 
   useSocketEvent<Ride>('ride:update', (r) => {
     const live = ['SEARCHING', 'DRIVER_ASSIGNED', 'DRIVER_EN_ROUTE', 'DRIVER_ARRIVED', 'IN_TRIP'].includes(r.status);
@@ -245,7 +263,11 @@ export default function HomeScreen() {
             <T v="small" color={colors.textSoft} numberOfLines={1} style={{ flex: 1 }}>
               {address ?? (fix ? `${fix.lat.toFixed(4)}, ${fix.lng.toFixed(4)}` : t('home.locating'))}
             </T>
-            {cars.length ? <T v="small" color={colors.success}>{t('home.nearbyCars', { count: cars.length })}</T> : null}
+            {cars.length ? (
+              <T v="small" color={colors.success}>{t('home.nearbyCars', { count: cars.length })}</T>
+            ) : online ? (
+              <T v="small" color={colors.success}>{t('game.onlineNow', { count: online })}</T>
+            ) : null}
           </>
         )}
       </Row>
@@ -255,6 +277,17 @@ export default function HomeScreen() {
             {t('perm.preciseOff')}
           </T>
         </Pressable>
+      ) : null}
+
+      {/* خط يمك: يتعبى من المبلغ المدفوع لحد الصندوق */}
+      {game?.enabled ? (
+        <LineCard
+          amount={game.line.amount}
+          target={game.line.target}
+          ready={game.line.ready && !game.paused}
+          vouchers={game.vouchers.length}
+          wheelReady={game.wheel.available}
+        />
       ) : null}
 
       {/* اللوحة الإعلانية (نفس القياس القديم) */}
@@ -339,6 +372,8 @@ export default function HomeScreen() {
       ) : (
         <AdBanner app="customer" kind="offer" height={110} />
       )}
+      {/* الصورة المنبثقة: مرة باليوم، وما تطلع والزبون عنده طلب أو رحلة */}
+      <GamePopup popup={game?.enabled && !game.paused ? game.popup : null} allowed={!active && !pendingRating} />
     </ScrollView>
   );
 }

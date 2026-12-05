@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 import { io, type Socket } from 'socket.io-client';
+import { APP_VERSION } from '../config';
 import { getBaseUrl } from '../lib/server';
 import { useAuth } from './auth';
 
@@ -26,7 +27,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!token) return;
     const s = io(getBaseUrl(), {
-      auth: { token },
+      auth: { token, appVersion: APP_VERSION },
       transports: ['websocket'],
       reconnection: true,
       reconnectionDelay: 1000,

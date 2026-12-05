@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { FlatList, KeyboardAvoidingView, Platform, View } from 'react-native';
 import { Button, Header, Input, Pill, Row, Screen, T } from '../../components/ui';
 import { api } from '../../lib/api';
+import { CallRequestButton } from '../../components/CallRequest';
 import { showError } from '../../lib/device';
 import { dateTime } from '../../lib/format';
 import { useSocketEvent } from '../../state/socket';
@@ -54,7 +55,13 @@ export default function TicketScreen() {
           data={thread?.messages ?? []}
           keyExtractor={(m) => String(m.id)}
           contentContainerStyle={{ padding: space.lg, gap: space.sm }}
-          ListHeaderComponent={thread?.rideId ? <Pill label={t('support.rideLinked', { id: thread.rideId.slice(0, 8) })} /> : null}
+          ListHeaderComponent={
+            <View style={{ gap: space.sm }}>
+              {thread?.rideId ? <Pill label={t('support.rideLinked', { id: thread.rideId.slice(0, 8) })} /> : null}
+              {/* «اطلب مكالمة»: الموظف يتصل بالمستخدم — ماكو رقم دعم بالتطبيق */}
+              {thread && thread.status !== 'closed' ? <CallRequestButton ticketId={thread.id} onSent={load} /> : null}
+            </View>
+          }
           renderItem={({ item }) => (
             <View
               style={{

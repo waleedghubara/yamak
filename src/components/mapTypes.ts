@@ -7,6 +7,10 @@ export interface MapMarker {
   lng: number;
   kind: 'pickup' | 'dropoff' | 'stop' | 'car' | 'me' | 'nearby';
   heading?: number | null;
+  /** لون السيارة القريبة (كل فئة بلونها) */
+  color?: string;
+  /** اسم صغير فوق الدبوس (مثلاً «الانطلاق» بنافذة الطلب) */
+  label?: string;
 }
 
 export interface YMapHandle {

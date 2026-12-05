@@ -66,7 +66,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   name: CAPTAIN ? 'يمك كابتن' : 'يمك تكسي',
   slug: CAPTAIN ? 'yamak-captain' : 'yamak',
   scheme: CAPTAIN ? 'yamakcaptain' : 'yamak',
-  version: '1.4.4',
+  version: '1.5.0',
   orientation: 'portrait',
   icon: CAPTAIN ? './assets/icon-captain.png' : './assets/icon.png',
   userInterfaceStyle: 'automatic',
@@ -98,7 +98,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       backgroundImage: CAPTAIN ? './assets/adaptive-background-captain.png' : './assets/adaptive-background.png',
       backgroundColor: BRAND,
     },
-    permissions: ['ACCESS_COARSE_LOCATION', 'ACCESS_FINE_LOCATION', 'CAMERA'],
+    // الكابتن (1.5.0): فقاعة ونافذة الطلب فوق التطبيقات، وإشعار ملء الشاشة والتلفون مقفول
+    permissions: ['ACCESS_COARSE_LOCATION', 'ACCESS_FINE_LOCATION', 'CAMERA', ...(CAPTAIN ? ['SYSTEM_ALERT_WINDOW', 'USE_FULL_SCREEN_INTENT', 'REQUEST_IGNORE_BATTERY_OPTIMIZATIONS'] : [])],
+    // الزبون ما يحتاج هذني أبداً (حتى لو مكتبة طلبتها)
+    ...(CAPTAIN ? {} : { blockedPermissions: ['android.permission.SYSTEM_ALERT_WINDOW', 'android.permission.USE_FULL_SCREEN_INTENT', 'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS'] }),
     predictiveBackGestureEnabled: false,
     // موقع منشور بالواتساب: «يمك تكسي» يطلع بقائمة الفتح (تطبيق الزبون بس)
     ...(CAPTAIN
@@ -134,8 +137,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         locationAlwaysAndWhenInUsePermission: LOCATION_TEXT,
         locationAlwaysPermission: LOCATION_TEXT,
         // الكابتن: الموقع يستمر بالخلفية طول ما هو متصل أو بالرحلة (التطبيق بالخلفية أو الشاشة مطفية)
-        //   آيفون: UIBackgroundModes=location + الشريط الأزرق — أندرويد: خدمة أمامية بإشعار، بدون إذن "دائماً"
-        ...(CAPTAIN ? { isIosBackgroundLocationEnabled: true, isAndroidForegroundServiceEnabled: true } : {}),
+        //   آيفون: UIBackgroundModes=location + الشريط الأزرق — أندرويد: خدمة أمامية بإشعار + إذن «طوال الوقت» (1.5.0)
+        ...(CAPTAIN ? { isIosBackgroundLocationEnabled: true, isAndroidForegroundServiceEnabled: true, isAndroidBackgroundLocationEnabled: true } : {}),
       },
     ],
     [
@@ -151,8 +154,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       {
         icon: './assets/notification-icon.png',
         color: BRAND,
-        // رنة الطلب الجديد لقناة offers (الكابتن بس) — 12 ثانية بنمط رنين المكالمة
-        ...(CAPTAIN ? { sounds: ['./assets/yamak_ring.wav'] } : {}),
+        // أصوات قنوات الكابتن: 1 طلب جديد (offers، 20 ثانية)، 2 الزبون ألغى، 3 الزبون ينتظرك (30 ثانية)
+        ...(CAPTAIN ? { sounds: ['./assets/yamak_ring.wav', './assets/yamak_cancel.mp3', './assets/yamak_wait.mp3'] } : {}),
         enableRemoteNotifications: true,
         enableBackgroundRemoteNotifications: false,
       },

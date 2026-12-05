@@ -8,11 +8,10 @@ import { ltr } from '../lib/format';
 import { useAppConfig } from '../state/appConfig';
 import { space } from '../theme';
 
-/** حول التطبيق: الإصدار + الإسناد الكامل لمصادر الخرائط (شرط ترخيص OSM) + التواصل */
+/** حول التطبيق: الإصدار + الإسناد الكامل لمصادر الخرائط (شرط ترخيص OSM) + التواصل (عن طريق الدعم، بدون أرقام) */
 export default function AboutScreen() {
   const { t } = useTranslation();
   const cfg = useAppConfig();
-  const phone = cfg.supportPhone;
 
   return (
     <Screen>
@@ -36,16 +35,15 @@ export default function AboutScreen() {
           </Card>
         </View>
 
-        {phone ? (
-          <View style={{ gap: space.sm }}>
-            <T v="h3">{t('about.contact')}</T>
-            <Card style={{ padding: space.sm }}>
-              <ListItem icon="phone" title={ltr(phone)} onPress={() => Linking.openURL(`tel:${phone}`)} />
-              {cfg.termsUrl ? <ListItem icon="file-document-outline" title={t('account.terms')} onPress={() => Linking.openURL(cfg.termsUrl)} /> : null}
-              {cfg.privacyUrl ? <ListItem icon="shield-lock-outline" title={t('account.privacy')} onPress={() => Linking.openURL(cfg.privacyUrl)} /> : null}
-            </Card>
-          </View>
-        ) : null}
+        {/* التواصل: من «المساعدة والدعم» (رسالة أو طلب مكالمة) — ماكو رقم بالتطبيق */}
+        <View style={{ gap: space.sm }}>
+          <T v="h3">{t('about.contact')}</T>
+          <Card style={{ padding: space.sm }}>
+            <ListItem icon="headset" title={t('support.title')} onPress={() => router.push('/support')} />
+            {cfg.termsUrl ? <ListItem icon="file-document-outline" title={t('account.terms')} onPress={() => Linking.openURL(cfg.termsUrl)} /> : null}
+            {cfg.privacyUrl ? <ListItem icon="shield-lock-outline" title={t('account.privacy')} onPress={() => Linking.openURL(cfg.privacyUrl)} /> : null}
+          </Card>
+        </View>
       </ScrollView>
     </Screen>
   );

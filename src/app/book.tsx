@@ -15,8 +15,9 @@ import { errorText, WEAK_GPS_METERS } from '../lib/device';
 import { getFix, requestLocation, useMyLocation } from '../lib/location';
 import { iqd, km, minutes, shortAddress } from '../lib/format';
 import { haversineKm, inArea } from '../lib/geo';
-import type { Point, Quote, ReverseInfo, Ride, SavedPlace } from '../lib/types';
-import { useAppConfig } from '../state/appConfig';
+import type { NearbyCar, Point, Quote, ReverseInfo, Ride, SavedPlace } from '../lib/types';
+import { useAppConfig, useFeatures } from '../state/appConfig';
+import { categoryColor } from '../lib/categoryColor';
 import { useAuth } from '../state/auth';
 import { placeBus, takePendingBooking } from '../state/placeBus';
 import { colors, fonts, radius, shadow, space } from '../theme';
@@ -34,6 +35,9 @@ type PinStep = Exclude<Step, 'details'>;
 export default function BookScreen() {
   const { t } = useTranslation();
   const cfg = useAppConfig();
+  const feats = useFeatures();
+  const [cars, setCars] = useState<NearbyCar[]>([]);
+  const [online, setOnline] = useState<number | null>(null);
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ step?: string; service?: string }>();
   // قسم الطلبات (توصيل داخل كركوك) يستخدم نفس الشاشة: نقطة استلام ← نقطة تسليم ← تفاصيل الطلب
@@ -54,10 +58,42 @@ export default function BookScreen() {
   // وضع الدبوس
   // موقعي الحي: فوري (آخر موقع معروف) ويتدقق كل ثانيتين من GPS
   const { fix: gps } = useMyLocation();
+  // السيارات القريبة حول نقطة الانطلاق (كل 15 ثانية، بس بخطوة اختيار الانطلاق)
+  const carsAt = useRef<{ lat: number; lng: number } | null>(null);
+  useEffect(() => {
+    if (step !== 'pickup' || !feats.nearbyCars) return;
+    const tick = () => {
+      const p = carsAt.current ?? (gps ? { lat: gps.lat, lng: gps.lng } : null);
+      if (!p) return;
+      api<NearbyCar[]>('/api/geo/nearby-captains', { query: { lat: p.lat, lng: p.lng } })
+        .then((list) => {
+          if (list.length) {
+            setCars(list);
+            setOnline(null);
+            return;
+          }
+          // الخريطة الصادقة: ماكو قريب → كباتن المدينة المتصلين فعلاً (مواقع مقرّبة) + عددهم. ماكو سيارات وهمية.
+          api<{ online: number | null; cars: NearbyCar[] }>('/api/geo/online-summary', { query: { lat: p.lat, lng: p.lng } })
+            .then((r) => {
+              setCars(r.cars ?? []);
+              setOnline(r.online);
+            })
+            .catch(() => setCars([]));
+        })
+        .catch(() => {});
+    };
+    tick();
+    const id = setInterval(tick, 15000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, feats.nearbyCars, !!gps]);
   // الدبوس يتبع موقعي لحد ما المستخدم يحرك الخريطة بنفسه
   const follow = useRef(true);
   const followedAt = useRef<{ lat: number; lng: number; accuracy: number | null } | null>(null);
   const [center, setCenter] = useState<{ lat: number; lng: number } | null>(null);
+  useEffect(() => {
+    if (center) carsAt.current = center;
+  }, [center]);
   const [centerInfo, setCenterInfo] = useState<ReverseInfo | null>(null);
   const centerAddress = centerInfo?.address ?? null;
   const [resolving, setResolving] = useState(false);
@@ -289,6 +325,10 @@ export default function BookScreen() {
   // ───── الخريطة ─────
 
   const markers: MapMarker[] = [];
+  // السيارات القريبة (كل فئة بلونها) وقت اختيار نقطة الانطلاق — مفتاحها من السيرفر
+  if (step === 'pickup' && feats.nearbyCars) {
+    for (const c of cars) markers.push({ id: `car-${c.id}`, kind: 'nearby', lat: c.lat, lng: c.lng, heading: c.heading, color: categoryColor(c.category) });
+  }
   if (gps) markers.push({ id: 'me', kind: 'me', lat: gps.lat, lng: gps.lng });
   if (step === 'details') {
     if (pickup) markers.push({ id: 'pickup', kind: 'pickup', ...pickup });
@@ -344,6 +384,14 @@ export default function BookScreen() {
                 {t('book.searchPlace')}
               </T>
             </Pressable>
+            {step === 'pickup' && online ? (
+              <View style={styles.onlineChip}>
+                <View style={styles.onlineDot} />
+                <T v="small" color={colors.text}>
+                  {t('game.onlineNow', { count: online })}
+                </T>
+              </View>
+            ) : null}
           </View>
 
           <Sheet>
@@ -458,7 +506,7 @@ export default function BookScreen() {
                         {isDelivery ? localName(o.name) : t('book.car')}
                       </T>
                       <T v="small" color={colors.primaryMuted}>
-                        {o.available && o.driverEtaMin ? t('book.arrivesIn', { min: o.driverEtaMin }) : t('book.unavailable')}
+                        {o.available && o.driverEtaMin ? t('book.arrivesIn', { min: o.driverEtaMin }) : t('v15.noCaptain')}
                       </T>
                       {!off && o.discount > 0 ? (
                         <T v="small" color={colors.primaryMuted} style={{ textDecorationLine: 'line-through' }}>
@@ -474,10 +522,27 @@ export default function BookScreen() {
                   );
                 })()}
 
+                {/* البحث قبل الطلب: أقرب كابتن وكم يوصل، أو «لا يوجد كابتن قريب» ويا خيار زيادة الأجرة أثناء البحث */}
                 {noneAvailable ? (
                   <T v="small" center color={colors.warning}>
-                    {t('live.noneAvailable')}
+                    {t('v15.noCaptainNear')}
                   </T>
+                ) : option?.available && option.driverEtaMin ? (
+                  <Row gap={6} style={{ justifyContent: 'center' }}>
+                    <Icon name="car-clock" size={18} color={colors.primary} />
+                    <T v="bodyBold" color={colors.primary}>
+                      {t('v15.nearestEta', { min: option.driverEtaMin })}
+                    </T>
+                  </Row>
+                ) : null}
+                {/* زون «خصوصي بس» (جامعة كركوك) بدل «غير متوفر» */}
+                {quote.zone && cfg.zoneMessages?.[quote.zone] ? (
+                  <Row style={styles.warn}>
+                    <Icon name="school-outline" color={colors.primary} size={18} />
+                    <T v="small" color={colors.primary} style={{ flex: 1 }}>
+                      {localName(cfg.zoneMessages[quote.zone])}
+                    </T>
+                  </Row>
                 ) : null}
 
                 <Row style={styles.summary}>
@@ -497,6 +562,14 @@ export default function BookScreen() {
                   </View>
                 </Row>
 
+                {quote.cancelFee ? (
+                  <Row style={styles.warn}>
+                    <Icon name="information-outline" color={colors.warning} size={18} />
+                    <T v="small" color={colors.warning} style={{ flex: 1 }}>
+                      {t('v15.feeAdded', { amount: iqd(quote.cancelFee) })}
+                    </T>
+                  </Row>
+                ) : null}
                 {quote.penaltyPercent > 0 ? (
                   <Row style={styles.warn}>
                     <Icon name="information-outline" color={colors.warning} size={18} />
@@ -748,6 +821,18 @@ function Summary({ label, value }: { label: string; value: string }) {
 }
 
 const styles = StyleSheet.create({
+  onlineChip: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: colors.card,
+    borderRadius: radius.pill,
+    paddingHorizontal: space.md,
+    paddingVertical: 4,
+    ...shadow,
+  },
+  onlineDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.success },
   topBar: {
     position: 'absolute',
     left: space.lg,

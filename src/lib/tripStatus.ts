@@ -1,8 +1,10 @@
+import * as Linking from 'expo-linking';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import { colors } from '../theme';
 import { ensureNotificationChannels, TRIP_NOTIFICATION_ID } from './device';
 import { storage } from './storage';
+import { YamakNative } from '../../modules/yamak-native';
 
 /**
  * متابعة الرحلة خارج التطبيق (مثل أوبر): وقت وصول الكابتن ويا خط يتعبّى
@@ -52,6 +54,7 @@ let stageKey = '';
 let stageStart = 0;
 let stageEnd = 0;
 let lastSig = '';
+let nativeShown = false;
 
 const BAR = 12;
 function textBar(p: number) {
@@ -117,6 +120,20 @@ export async function showTripStatus(s: TripStatus) {
     }
     if (Platform.OS === 'android') {
       await ensureNotificationChannels();
+      // 1.5.0: شريط تقدّم حقيقي + عداد تنازلي لوقت الوصول (مثل طلبات)
+      if (YamakNative?.showTripProgress) {
+        const p = progressOf(s);
+        YamakNative.showTripProgress({
+          title: s.title,
+          text: s.subtitle,
+          progress: s.stage === 'searching' ? -1 : Math.round(p * 100),
+          endsAt: s.stage !== 'arrived' && s.endsAt ? s.endsAt : 0,
+          url: Linking.createURL(`/ride/${s.rideId}`),
+          channelId: 'trip',
+        });
+        nativeShown = true;
+        return;
+      }
       await Notifications.scheduleNotificationAsync({
         identifier: TRIP_NOTIFICATION_ID,
         content: {
@@ -156,7 +173,11 @@ export async function clearTripStatus(final?: { title: string; subtitle: string 
       await storage.set(STORE_KEY, null);
       return;
     }
-    if (Platform.OS === 'android') await Notifications.dismissNotificationAsync(TRIP_NOTIFICATION_ID);
+    if (Platform.OS === 'android') {
+      if (nativeShown || YamakNative?.clearTripProgress) YamakNative?.clearTripProgress?.();
+      nativeShown = false;
+      await Notifications.dismissNotificationAsync(TRIP_NOTIFICATION_ID);
+    }
   } catch {
     // ignore
   }

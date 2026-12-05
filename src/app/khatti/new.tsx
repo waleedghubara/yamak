@@ -11,6 +11,8 @@ import { createPost, PASSENGER_TYPES } from '../../lib/khatti';
 import { getFix } from '../../lib/location';
 import type { PassengerType, Point } from '../../lib/types';
 import { placeBus } from '../../state/placeBus';
+import { useAppConfig } from '../../state/appConfig';
+import { localName } from '../../i18n';
 import { colors, radius, space } from '../../theme';
 
 /**
@@ -33,7 +35,14 @@ export default function KhattiNew() {
   const [minute, setMinute] = useState<0 | 30>(0);
   const [seats, setSeats] = useState(IS_CAPTAIN ? 3 : 1);
   const [price, setPrice] = useState('');
-  const [unit, setUnit] = useState<'per_seat' | 'per_trip'>('per_seat');
+  const [unit, setUnit] = useState<'per_seat' | 'per_trip' | 'per_month'>('per_seat');
+  // تحديث 1.5.0: مدة الاتفاق، وقت الرجعة، أيام الدوام (القوائم من السيرفر)
+  const cfg = useAppConfig();
+  const durations = cfg.khattiOptions?.agreementDays ?? [10, 15, 30, 60, 90];
+  const [agreement, setAgreement] = useState<number | null>(null);
+  const [returnHour, setReturnHour] = useState<number | null>(null);
+  const [returnMin, setReturnMin] = useState<0 | 30>(0);
+  const [workDays, setWorkDays] = useState<number[]>([]);
   const [note, setNote] = useState('');
   const [selfie, setSelfie] = useState<DocValue | null>(null);
   const [carPhoto, setCarPhoto] = useState<DocValue | null>(null);
@@ -89,6 +98,9 @@ export default function KhattiNew() {
         price: Math.round(p),
         priceUnit: unit,
         note: note.trim() || null,
+        agreementDays: agreement,
+        returnTime: returnHour == null ? null : `${String(returnHour).padStart(2, '0')}:${returnMin === 30 ? '30' : '00'}`,
+        workDays: workDays.length ? workDays : null,
         captainPhotoId: selfie?.id ?? null,
         carPhotoId: carPhoto?.id ?? null,
       });
@@ -174,8 +186,48 @@ export default function KhattiNew() {
           <Row gap={space.sm}>
             <Chip label={t('khatti.unit.per_seat')} selected={unit === 'per_seat'} onPress={() => setUnit('per_seat')} />
             <Chip label={t('khatti.unit.per_trip')} selected={unit === 'per_trip'} onPress={() => setUnit('per_trip')} />
+            <Chip label={t('khatti.unit.per_month')} selected={unit === 'per_month'} onPress={() => setUnit('per_month')} />
           </Row>
           {price ? <T v="small">{iqd(Number(price))}</T> : null}
+        </View>
+
+        {/* مدة الاتفاق — يوصل تذكير للطرفين قبل ما تخلص بيومين */}
+        <View style={{ gap: space.sm }}>
+          <T v="h3">{t('v15.agreement')}</T>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space.sm }}>
+            <Chip label={t('v15.noAgreement')} selected={agreement == null} onPress={() => setAgreement(null)} />
+            {durations.map((d) => (
+              <Chip key={d} label={d % 30 === 0 ? t('v15.months', { count: d / 30 }) : t('v15.days', { count: d })} selected={agreement === d} onPress={() => setAgreement(d)} />
+            ))}
+          </ScrollView>
+        </View>
+
+        {/* وقت الرجعة وأيام الدوام */}
+        <View style={{ gap: space.sm }}>
+          <T v="h3">{t('v15.returnTime')}</T>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space.sm }}>
+            <Chip label={t('v15.noReturn')} selected={returnHour == null} onPress={() => setReturnHour(null)} />
+            {HOURS.filter((h) => h >= 6).map((h) => (
+              <Chip key={h} label={ltr(`${String(h).padStart(2, '0')}:00`)} selected={returnHour === h} onPress={() => setReturnHour(h)} />
+            ))}
+          </ScrollView>
+          {returnHour != null ? (
+            <Row gap={space.sm}>
+              <Chip label=":00" selected={returnMin === 0} onPress={() => setReturnMin(0)} />
+              <Chip label=":30" selected={returnMin === 30} onPress={() => setReturnMin(30)} />
+            </Row>
+          ) : null}
+          <T v="h3">{t('v15.workDays')}</T>
+          <Row gap={6} style={{ flexWrap: 'wrap' }}>
+            {[6, 0, 1, 2, 3, 4, 5].map((d) => (
+              <Chip
+                key={d}
+                label={t(`v15.weekday.${d}`)}
+                selected={workDays.includes(d)}
+                onPress={() => setWorkDays((w) => (w.includes(d) ? w.filter((x) => x !== d) : [...w, d]))}
+              />
+            ))}
+          </Row>
         </View>
 
         {IS_CAPTAIN ? (
@@ -190,6 +242,11 @@ export default function KhattiNew() {
         ) : null}
 
         <Input label={t('khatti.note')} value={note} onChangeText={setNote} maxLength={200} multiline style={{ minHeight: 80, textAlignVertical: 'top', paddingTop: 12 }} />
+        {cfg.khattiOptions?.disclaimer ? (
+          <T v="small" color={colors.textSoft}>
+            {localName(cfg.khattiOptions.disclaimer)}
+          </T>
+        ) : null}
         <Card style={{ padding: space.md, backgroundColor: colors.warningSoft }}>
           <T v="small" color={colors.warning}>
             {t('khatti.rulesShort')}

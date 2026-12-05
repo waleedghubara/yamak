@@ -87,6 +87,7 @@ export interface QuoteOption {
   driverEtaMin: number | null;
   available: boolean;
   promoError: string | null;
+  cancelFee?: number;
 }
 
 export interface Quote {
@@ -100,6 +101,10 @@ export interface Quote {
   penaltyPercent: number;
   promoCode: string | null;
   options: QuoteOption[];
+  /** رسوم إلغاء سابقة مضافة على هاي الرحلة */
+  cancelFee?: number;
+  /** زون (مثلاً kirkuk_university = خصوصي بس) */
+  zone?: string | null;
 }
 
 export interface RideCaptain {
@@ -130,6 +135,8 @@ export interface DeliveryView {
 
 export interface Ride {
   id: string;
+  /** 1.5.0: الكابتن وصل فعلاً (ضمن 300 متر) — الزبون ما يكدر يلغي، بس الكابتن */
+  cancelLocked?: boolean;
   number: number | null;
   serviceType: ServiceType;
   delivery: DeliveryView | null;
@@ -154,6 +161,8 @@ export interface Ride {
     discount: number;
     finalFare: number;
     commission?: number;
+    /** رسوم إلغاء سابقة مضافة على هاي الرحلة */
+    cancelFee?: number;
   };
   driverDistanceKm: number | null;
   captain: RideCaptain | null;
@@ -169,6 +178,8 @@ export interface Ride {
     acceptedAt: string | null;
     enRouteAt: string | null;
     arrivedAt: string | null;
+    /** وقت وصول الكابتن المتوقع وقت القبول (إذا عدّاه + السماح = متأخر، الإلغاء مجاني) */
+    pickupEtaAt?: string | null;
     startedAt: string | null;
     completedAt: string | null;
     cancelledAt: string | null;
@@ -209,6 +220,12 @@ export interface Offer {
   /** خصم كود على الزبون — الشركة تعوّض الكابتن عنه */
   discount?: number;
   discountCompensated?: boolean;
+  /** تطبيق 1.5.0: عمولة الشركة وصافي الكابتن من هاي الرحلة (محسوبين بالسيرفر) */
+  commission?: number;
+  net?: number;
+  /** كم دقيقة يوصل الكابتن للزبون، ومسار الرحلة لخريطة نافذة الطلب */
+  pickupEtaMin?: number;
+  routeGeometry?: LngLatArr[] | null;
 }
 
 export interface ChatMessage {
@@ -254,6 +271,8 @@ export interface NearbyCar {
   lng: number;
   heading: number | null;
   category: string;
+  /** الخريطة الصادقة: كابتن حقيقي بالمدينة بس موقعه مقرّب */
+  approx?: boolean;
 }
 
 export interface KhattiAuthor {
@@ -278,8 +297,12 @@ export interface KhattiPost {
   seatsTotal: number;
   seatsLeft: number;
   price: number;
-  priceUnit: 'per_seat' | 'per_trip';
+  priceUnit: KhattiPriceUnit;
   note: string | null;
+  /** مدة الاتفاق (أيام)، وقت الرجعة، أيام الدوام (0 الأحد) */
+  agreementDays?: number | null;
+  returnTime?: string | null;
+  workDays?: number[] | null;
   status: KhattiPostStatus;
   adminNote?: string | null;
   expiresAt: string;
@@ -288,6 +311,8 @@ export interface KhattiPost {
   mine: boolean;
   author: KhattiAuthor;
 }
+
+export type KhattiPriceUnit = 'per_seat' | 'per_trip' | 'per_month';
 
 export interface KhattiBooking {
   id: string;
@@ -298,7 +323,12 @@ export interface KhattiBooking {
   route: { from: string; to: string };
   departAt: string;
   price: number;
-  priceUnit: 'per_seat' | 'per_trip';
+  priceUnit: KhattiPriceUnit;
+  agreementDays?: number | null;
+  returnTime?: string | null;
+  workDays?: number[] | null;
+  /** نهاية الاتفاق المؤكد (تذكير قبلها بيومين) */
+  endsAt?: string | null;
   /** الرقم يطلع بعد التأكيد المتبادل بس */
   other: { name: string; phone: string | null };
 }
@@ -334,6 +364,26 @@ export interface PromoBanner {
   value: number;
 }
 
+export type SoundNo = 1 | 2 | 3;
+export type PermLevel = 'required' | 'warn' | 'off';
+export interface AppFeatures {
+  floatingBubble: boolean;
+  nearbyCars: boolean;
+  callStaff: boolean;
+  aiSupport: boolean;
+  captainLocationSec: number;
+  alertRepeatSec: number;
+  sounds: { newRide: SoundNo; customerCancelled: SoundNo; customerWaiting: SoundNo };
+  permissions: { overlay: PermLevel; fullScreenIntent: PermLevel; battery: PermLevel; backgroundLocation: PermLevel };
+  maxOffers: number;
+}
+export interface CancelRules {
+  amount: number;
+  freeSec: number;
+  lateGraceMin: number;
+  noShowWaitMin: number;
+}
+
 export interface PublicConfig {
   serviceArea: { lat: number; lng: number; radiusKm: number };
   categories: { code: string; name: Names }[];
@@ -357,6 +407,13 @@ export interface PublicConfig {
   /** طلبات الزبائن شغالة؟ (زر بلوحة الإدارة) */
   ridesEnabled?: boolean;
   otpChannel?: 'whatsapp' | 'sms';
+  /** تحديث 1.5.0: مفاتيح وأرقام يتحكم بيها السيرفر */
+  features?: AppFeatures;
+  /** قاعدة الإلغاء الجديدة (null = القديمة: نسبة على الطلب الجاي) */
+  cancelRules?: CancelRules | null;
+  /** نص الزون بدل «غير متوفر» (جامعة كركوك: خصوصي بس) */
+  zoneMessages?: Record<string, Names>;
+  khattiOptions?: { agreementDays: number[]; priceUnits: string[]; disclaimer: Names };
   lists: {
     cancelReasonsCustomer: string[];
     cancelReasonsCaptain: string[];

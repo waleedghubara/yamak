@@ -69,11 +69,36 @@ export async function ensureNotificationChannels() {
     bypassDnd: true,
     lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
   });
+  // تحديث 1.5.0: صوت 2 «الزبون ألغى» وصوت 3 «الزبون ينتظرك» (30 ثانية) — السيرفر يرسل عليها لتطبيق 1.5.0
+  await Notifications.setNotificationChannelAsync('cancel_alert', {
+    name: i18n.t('v15.cancelChannel'),
+    importance: Notifications.AndroidImportance.MAX,
+    sound: 'yamak_cancel.mp3',
+    vibrationPattern: [0, 900, 300, 900, 300, 900],
+    bypassDnd: true,
+    lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+  });
+  await Notifications.setNotificationChannelAsync('wait_alert', {
+    name: i18n.t('v15.waitChannel'),
+    importance: Notifications.AndroidImportance.MAX,
+    sound: 'yamak_wait.mp3',
+    vibrationPattern: [0, 600, 400, 600, 400, 600],
+    bypassDnd: true,
+    lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+  });
   await Notifications.setNotificationChannelAsync('news', {
     name: i18n.t('notifications.title'),
     importance: Notifications.AndroidImportance.HIGH,
     sound: 'default',
     vibrationPattern: [0, 200],
+    lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+  });
+  // «عروض يمك»: التحفيز (صندوقك جاهز، الهدف، عيد الميلاد، الصباحي) — المستخدم يكدر يطفيها لحالها
+  await Notifications.setNotificationChannelAsync('promos', {
+    name: i18n.t('game.channel'),
+    importance: Notifications.AndroidImportance.DEFAULT,
+    sound: 'default',
+    vibrationPattern: [0, 150],
     lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
   });
   await Notifications.setNotificationChannelAsync('trip', {

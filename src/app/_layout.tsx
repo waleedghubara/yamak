@@ -30,6 +30,7 @@ import { boot } from '../state/boot';
 import { SocketProvider, useSocket } from '../state/socket';
 import { colors, isDark } from '../theme';
 import { InAppNotice } from '../components/InAppNotice';
+import { startNotificationCleanup } from '../lib/notifCleanup';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -108,10 +109,17 @@ function PushAndDeepLinks() {
     if (token && reconnects) flushQueue();
   }, [token, reconnects]);
 
+  // إشعارات الرحلات القديمة (الكابتن ألغى، وصل، طلب فات…) تنمسح من الشريط أول ما ينفتح التطبيق
+  useEffect(() => startNotificationCleanup(), []);
+
   useEffect(() => {
     const sub = Notifications.addNotificationResponseReceivedListener((resp) => {
       const data = resp.notification.request.content.data as Record<string, unknown>;
-      if (data?.type === 'broadcast') router.push('/notifications');
+      // إشعارات لوحة التحكم: السيرفر يرسلها بنوع notification (والقديمة broadcast) → صفحة الإشعارات
+      if (data?.type === 'broadcast' || data?.type === 'notification') router.push('/notifications');
+      // التحفيز: صندوقك جاهز / وصلت الهدف / عيد ميلادك → صفحة الهدايا
+      else if (data?.screen === 'rewards') router.push(IS_CAPTAIN ? '/game/captain' : '/game');
+      else if (data?.type === 'game_morning') router.navigate(IS_CAPTAIN ? '/(captain)/home' : '/(customer)/home');
       else if (typeof data?.ticketId === 'string') router.push(`/support/${data.ticketId}`);
       else if (IS_CAPTAIN) router.navigate('/(captain)/home');
       else if (typeof data?.rideId === 'string') router.push(`/ride/${data.rideId}`);

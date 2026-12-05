@@ -11,6 +11,8 @@ const styleCfg = String(process.env.EXPO_PUBLIC_MAP_STYLE_URL ?? extra.mapStyleU
 /** ستايل خريطة خاص (اختياري). فارغ أو OpenFreeMap = خريطة يمك من سيرفرنا (أسرع، عبر Cloudflare) */
 export const MAP_STYLE_URL: string = styleCfg.includes('tiles.openfreemap.org') ? '' : styleCfg;
 export const EAS_PROJECT_ID: string | undefined = extra.eas?.projectId;
+/** إصدار التطبيق — ينرسل للسيرفر (X-Yamak-Version) حتى يعرف شنو يدعم (رسوم الإلغاء، أكثر من طلب...) */
+export const APP_VERSION: string = Constants.expoConfig?.version ?? '0.0.0';
 
 /** مركز كركوك (يتحدث من السيرفر عبر /api/config) */
 export const KIRKUK_CENTER = { lat: 35.4681, lng: 44.3922 };

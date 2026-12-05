@@ -1,0 +1,17 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <!-- ويدجت يمك كابتن: مطفّي ويتشغل من تطبيق الكابتن بس -->
+    <receiver
+        android:name="expo.modules.yamaknative.YamakWidget"
+        android:enabled="false"
+        android:exported="false"
+        android:label="Yamak">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+          android:name="android.appwidget.provider"
+          android:resource="@xml/yamak_widget_info" />
+    </receiver>
+  </application>
+</manifest>

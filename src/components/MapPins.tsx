@@ -9,7 +9,18 @@ export function MarkerView({ marker }: { marker: MapMarker }) {
     case 'pickup':
     case 'dropoff':
     case 'stop':
-      return <Pin label={marker.kind === 'pickup' ? 'A' : 'B'} kind={marker.kind} />;
+      return marker.label ? (
+        <View style={{ alignItems: 'center' }}>
+          <View style={styles.tag}>
+            <T numberOfLines={1} style={styles.tagText}>
+              {marker.label}
+            </T>
+          </View>
+          <Pin label={marker.kind === 'pickup' ? 'A' : 'B'} kind={marker.kind} size={34} />
+        </View>
+      ) : (
+        <Pin label={marker.kind === 'pickup' ? 'A' : 'B'} kind={marker.kind} />
+      );
     case 'me':
       return (
         <View style={styles.meOuter}>
@@ -19,7 +30,7 @@ export function MarkerView({ marker }: { marker: MapMarker }) {
     case 'car':
       return <CarIcon size={46} heading={marker.heading} color={colors.primaryDark} />;
     case 'nearby':
-      return <CarIcon size={34} heading={marker.heading} color={colors.primary} />;
+      return <CarIcon size={34} heading={marker.heading} color={marker.color ?? colors.primary} />;
   }
 }
 
@@ -65,6 +76,8 @@ const styles = StyleSheet.create({
   pinStem: { width: 4, height: 12, borderBottomLeftRadius: 2, borderBottomRightRadius: 2, marginTop: -2 },
   meOuter: { width: 26, height: 26, borderRadius: 13, backgroundColor: 'rgba(99,35,175,0.2)', alignItems: 'center', justifyContent: 'center' },
   meInner: { width: 14, height: 14, borderRadius: 7, backgroundColor: colors.primary, borderWidth: 2, borderColor: colors.white },
+  tag: { backgroundColor: colors.white, borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 2, marginBottom: 4, maxWidth: 160, ...shadow },
+  tagText: { color: colors.primaryDark, fontFamily: fonts.bold, fontSize: 12, lineHeight: 18 },
   areaBubble: { backgroundColor: colors.text, borderRadius: radius.pill, paddingHorizontal: 14, paddingVertical: 5, marginBottom: 6, maxWidth: 260, ...shadow },
   areaText: { color: colors.white, fontFamily: fonts.bold, fontSize: 13, lineHeight: 20 },
   // الدبوس يقعد بالضبط بنص الخريطة (رأس الدبوس فوق النقطة)

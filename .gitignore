@@ -47,3 +47,7 @@ yarn-error.*
 # local env
 .env
 .env.local
+
+# مفتاح Firebase السري (حساب الخدمة) — ما ينحط بالمستودع أبداً
+*firebase-adminsdk*.json
+*service-account*.json

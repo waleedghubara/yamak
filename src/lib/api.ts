@@ -1,4 +1,4 @@
-import { VARIANT } from '../config';
+import { APP_VERSION, VARIANT } from '../config';
 import { getBaseUrl } from './server';
 
 /** خطأ من السيرفر — code ثابت (مثل quote_expired) والتطبيق يترجمه */
@@ -61,6 +61,7 @@ export async function api<T = any>(path: string, opts: Opts = {}): Promise<T> {
         Accept: 'application/json',
         // السيرفر يعرف أي تطبيق (مثلاً رقم دعم الكباتن منفصل عن الزبائن)
         'X-Yamak-App': VARIANT,
+        'X-Yamak-Version': APP_VERSION,
         ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
         ...opts.headers,

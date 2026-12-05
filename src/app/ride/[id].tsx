@@ -3,12 +3,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Alert, Animated, AppState, Easing, Image, Linking, Pressable, Share, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useCallRequest } from '../../components/CallRequest';
 import { CaptainCard, PriceText, ReasonModal, SosButton, SosModal } from '../../components/common';
 import { BottomModal, Button, Divider, Icon, IconButton, Loading, Row, Sheet, T, type IconName } from '../../components/ui';
 import { YMap, type MapMarker, type YMapHandle } from '../../components/YMap';
 import { api, fileUrl } from '../../lib/api';
 import { cacheGet, cacheSet, isOffline, sendOrQueue } from '../../lib/offline';
-import { openWhatsApp, showError } from '../../lib/device';
+import { showError } from '../../lib/device';
 import { dateTime, iqd, km, ltr, minutes, shortAddress } from '../../lib/format';
 import { ACTIVE_STATUSES, type Point, type Ride, type Tracking } from '../../lib/types';
 import { useAppConfig } from '../../state/appConfig';
@@ -16,6 +17,7 @@ import { placeBus, setPendingBooking } from '../../state/placeBus';
 import { useSocket, useSocketEvent } from '../../state/socket';
 import { IS_CAPTAIN } from '../../config';
 import { clearTripStatus, showTripStatus } from '../../lib/tripStatus';
+import { playGameSound } from '../../lib/game';
 import { colors, fonts, radius, shadow, space } from '../../theme';
 
 interface DestPreview {
@@ -36,6 +38,7 @@ function rideSnapshot(r: Ride): Ride {
 export default function RideScreen() {
   const { t } = useTranslation();
   const cfg = useAppConfig();
+  const callRequest = useCallRequest();
   const insets = useSafeAreaInsets();
   const { id, unavail } = useLocalSearchParams<{ id: string; unavail?: string }>();
   const { reconnects } = useSocket();
@@ -141,6 +144,22 @@ export default function RideScreen() {
     else map.current?.fitTo([ride.pickup, ...ride.stops, ride.dropoff, ...(captainLoc ? [captainLoc] : [])], pad);
   }, [ride, captainLoc, insets.top, followPaused]);
 
+  // الكابتن وصل وانقفل الإلغاء: نسد نافذة الإلغاء إذا كانت مفتوحة
+  useEffect(() => {
+    if (ride?.cancelLocked) setModal((m) => (m === 'cancel' ? null : m));
+  }, [ride?.cancelLocked]);
+
+  // صوت «يمك كابتن وصل بالباب» لحظة ما يوصل الكابتن (والتطبيق مفتوح) — يحترم الوضع الصامت
+  const lastStatus = useRef<string | null>(null);
+  useEffect(() => {
+    if (!ride || IS_CAPTAIN) return;
+    const prev = lastStatus.current;
+    lastStatus.current = ride.status;
+    if (prev && prev !== 'DRIVER_ARRIVED' && ride.status === 'DRIVER_ARRIVED' && AppState.currentState === 'active') {
+      playGameSound('arrived');
+    }
+  }, [ride?.status, ride]);
+
   // وقت الوصول ويا الخط على شاشة القفل والشريط الأعلى (Live Activity بالآيفون، إشعار ثابت بالأندرويد)
   useEffect(() => {
     if (!ride || IS_CAPTAIN) return;
@@ -193,7 +212,7 @@ export default function RideScreen() {
   const route = track?.geometry ?? (s === 'IN_TRIP' || !active ? ride.routeGeometry : null);
 
   const cancel = async (reason: string) => {
-    const r = await sendOrQueue<{ ride: Ride; penaltyApplied: boolean }>({
+    const r = await sendOrQueue<{ ride: Ride; penaltyApplied: boolean; cancelFee?: number }>({
       id: `${id}:cancel`,
       path: `/api/rides/${id}/cancel`,
       method: 'POST',
@@ -206,7 +225,23 @@ export default function RideScreen() {
       return;
     }
     setRide(r.ride);
+    if (r.cancelFee) Alert.alert('', t('v15.feeCharged', { amount: iqd(r.cancelFee) }));
   };
+
+  // قاعدة الإلغاء (مثل أوبر): مجاني أول دقيقتين بعد القبول أو إذا الكابتن متأخر، وبعدها رسوم على الرحلة الجاية
+  const cancelWarning = (() => {
+    if (s === 'SEARCHING') return null;
+    const rules = cfg.cancelRules;
+    if (!rules) return cfg.cancelPenaltyPercent > 0 ? t('ride.cancelPenaltyWarn', { pct: cfg.cancelPenaltyPercent }) : null;
+    const now = Date.now();
+    const acc = ride.times.acceptedAt ? new Date(ride.times.acceptedAt).getTime() : null;
+    if (acc && now - acc < rules.freeSec * 1000) {
+      return t('v15.cancelFreeFor', { sec: Math.ceil((acc + rules.freeSec * 1000 - now) / 1000) });
+    }
+    const eta = ride.times.pickupEtaAt ? new Date(ride.times.pickupEtaAt).getTime() : null;
+    if (s !== 'DRIVER_ARRIVED' && eta && now > eta + rules.lateGraceMin * 60_000) return t('v15.cancelFreeLate');
+    return t('v15.cancelFeeWarn', { amount: iqd(rules.amount) });
+  })();
 
   const quickCancel = () =>
     Alert.alert(t('ride.cancelRequest'), t('common.areYouSure'), [
@@ -237,9 +272,8 @@ export default function RideScreen() {
     Linking.openURL(`https://wa.me/?text=${encodeURIComponent(text)}`).catch(() => {});
   };
 
-  /** الدعم عبر الواتساب ويا رقم الرحلة */
-  const supportWhatsApp = () =>
-    openWhatsApp(cfg.supportPhone, t('ride.helpWhatsAppText', { number: ride.number ? `#${ride.number}` : id.slice(0, 8) }));
+  /** الدعم: طلب مكالمة ويا رقم الرحلة (ماكو رقم دعم بالتطبيق — الموظف يتصل بالزبون) */
+  const supportCall = () => callRequest.ask({ rideId: id });
 
   const togglePause = async () => {
     try {
@@ -389,12 +423,21 @@ export default function RideScreen() {
                 <Action icon="map-marker-path" label={t('ride.changeDestination')} onPress={() => router.push({ pathname: '/search', params: { target: `dest:${id}` } })} />
               ) : null}
               <Action icon="share-variant" label={t('ride.shareRide')} onPress={share} />
-              {/* مشاركة الرحلة بالواتساب مباشرة + الدعم بالواتساب */}
+              {/* مشاركة الرحلة بالواتساب مباشرة + طلب مكالمة من الدعم */}
               <Action icon="whatsapp" label={t('ride.shareWhatsApp')} onPress={shareWhatsApp} />
-              {cfg.supportPhone ? <Action icon="headset" label={t('ride.helpWhatsApp')} onPress={supportWhatsApp} /> : null}
+              {callRequest.enabled ? <Action icon="phone-in-talk" label={t('v15.callRequestShort')} onPress={supportCall} /> : null}
               <Action icon="flag-outline" label={t('ride.report')} onPress={() => setModal('report')} />
-              {toPickup ? <Action icon="close" label={t('ride.cancelRide')} danger onPress={() => setModal('cancel')} /> : null}
+              {toPickup && !ride.cancelLocked ? <Action icon="close" label={t('ride.cancelRide')} danger onPress={() => setModal('cancel')} /> : null}
             </Row>
+            {/* الكابتن وصل فعلاً: الإلغاء صار من الكابتن بس */}
+            {ride.cancelLocked ? (
+              <Row style={styles.lockNote}>
+                <Icon name="information-outline" size={18} color={colors.primary} />
+                <T v="small" color={colors.textSoft} style={{ flex: 1 }}>
+                  {t('v15.cancelLockedHint')}
+                </T>
+              </Row>
+            ) : null}
           </>
         ) : null}
 
@@ -443,7 +486,7 @@ export default function RideScreen() {
         title={t('ride.cancelReasonTitle')}
         reasons={cfg.lists.cancelReasonsCustomer}
         labelPrefix="reasons"
-        warning={cfg.cancelPenaltyPercent > 0 && s !== 'SEARCHING' ? t('ride.cancelPenaltyWarn', { pct: cfg.cancelPenaltyPercent }) : null}
+        warning={cancelWarning}
         confirmLabel={t('ride.cancelRide')}
         onClose={() => setModal(null)}
         onSubmit={cancel}
@@ -596,6 +639,7 @@ function FareBreakdown({ ride }: { ride: Ride }) {
     [t('ride.distanceFare'), ride.fare.distanceFare],
     ...(ride.fare.arrivalFare ? ([[t('ride.arrivalFare'), ride.fare.arrivalFare]] as [string, number][]) : []),
     ...(ride.fare.penaltyFare ? ([[t('ride.penaltyFare'), ride.fare.penaltyFare]] as [string, number][]) : []),
+    ...(ride.fare.cancelFee ? ([[t('v15.cancelFeeRow'), ride.fare.cancelFee]] as [string, number][]) : []),
     ...(ride.fare.discount ? ([[t('ride.discount'), -ride.fare.discount]] as [string, number][]) : []),
   ];
   return (
@@ -665,6 +709,7 @@ function Pulse() {
 }
 
 const styles = StyleSheet.create({
+  lockNote: { backgroundColor: colors.primarySoft, borderRadius: radius.md, padding: space.sm, gap: space.sm, marginTop: space.sm },
   recenter: { position: 'absolute', end: space.lg, zIndex: 2, ...shadow },
   top: { position: 'absolute', left: space.lg, right: space.lg, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   statusBox: { backgroundColor: colors.primary, borderRadius: radius.md, padding: space.md, gap: 2 },

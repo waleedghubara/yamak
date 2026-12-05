@@ -5,9 +5,9 @@ import { Pressable, ScrollView, View } from 'react-native';
 import { Button, Card, Empty, Header, Icon, ListItem, Pill, Row, Screen, T } from '../../components/ui';
 import { currentLang } from '../../i18n';
 import { api } from '../../lib/api';
-import { callPhone, openWhatsApp } from '../../lib/device';
-import { dateTime, ltr } from '../../lib/format';
-import { useAppConfig } from '../../state/appConfig';
+import { CallRequestButton } from '../../components/CallRequest';
+import { IS_CAPTAIN } from '../../config';
+import { dateTime } from '../../lib/format';
 import { colors, space } from '../../theme';
 
 interface Ticket {
@@ -19,10 +19,9 @@ interface Ticket {
   lastMessage: string | null;
 }
 
-/** المساعدة والدعم: أسئلة شائعة + مراسلة الدعم */
+/** المساعدة والدعم: مراسلة الدعم + طلب مكالمة (ماكو أرقام بالتطبيق) + أسئلة شائعة */
 export default function SupportScreen() {
   const { t } = useTranslation();
-  const cfg = useAppConfig();
   const [faq, setFaq] = useState<{ q: string; a: string }[]>([]);
   const [open, setOpen] = useState<number | null>(null);
   const [tickets, setTickets] = useState<Ticket[]>([]);
@@ -42,18 +41,18 @@ export default function SupportScreen() {
     <Screen>
       <Header title={t('support.title')} />
       <ScrollView contentContainerStyle={{ padding: space.lg, gap: space.lg }}>
-        <Row>
-          <Button title={t('support.newTicket')} icon="message-text" style={{ flex: 1 }} onPress={() => router.push('/support/new')} />
-          {cfg.supportPhone ? <Button title={t('support.callSupport')} kind="secondary" icon="phone" onPress={() => callPhone(cfg.supportPhone)} /> : null}
-        </Row>
-        {cfg.supportPhone ? (
-          <>
-            <Button title={t('support.whatsapp')} kind="secondary" icon="whatsapp" onPress={() => openWhatsApp(cfg.supportPhone)} />
-            <T v="caption" center>
-              {t('support.number')}: {ltr(cfg.supportPhone)}
-            </T>
-          </>
+        {IS_CAPTAIN ? (
+          <Card onPress={() => router.push('/guide')} style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
+            <Icon name="school" size={30} color={colors.primary} />
+            <View style={{ flex: 1, gap: 2 }}>
+              <T v="bodyBold">{t('v15.guideTitle')}</T>
+              <T v="caption">{t('v15.guideSubtitle')}</T>
+            </View>
+            <Icon name="chevron-right" flip color={colors.muted} />
+          </Card>
         ) : null}
+        <Button title={t('support.newTicket')} icon="message-text" onPress={() => router.push('/support/new')} />
+        <CallRequestButton />
 
         <T v="h3">{t('support.myTickets')}</T>
         {tickets.length ? (

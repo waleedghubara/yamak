@@ -17,6 +17,8 @@ import {
 } from '../../lib/khatti';
 import type { KhattiPost, KhattiSubscription, PassengerType } from '../../lib/types';
 import { useAppConfig } from '../../state/appConfig';
+import { KhattiTerms } from '../../components/KhattiTerms';
+import { localName } from '../../i18n';
 import { colors, fonts, radius, space } from '../../theme';
 
 /**
@@ -205,6 +207,7 @@ function PostCard({
   onRemove: () => void;
 }) {
   const { t } = useTranslation();
+  const cfg = useAppConfig();
   const [seats, setSeats] = useState(1);
   const when = new Date(post.departAt);
   const time = `${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}`;
@@ -249,6 +252,13 @@ function PostCard({
         </Row>
       </Row>
       {post.note ? <T v="caption">{post.note}</T> : null}
+      <KhattiTerms agreementDays={post.agreementDays} returnTime={post.returnTime} workDays={post.workDays} />
+      {/* ملاحظة ثابتة على كل إعلان (من السيرفر) */}
+      {cfg.khattiOptions?.disclaimer ? (
+        <T v="small" color={colors.muted}>
+          {localName(cfg.khattiOptions.disclaimer)}
+        </T>
+      ) : null}
 
       {post.kind === 'offer' && (post.author.captainPhotoUrl || post.author.carPhotoUrl) ? (
         <Row gap={space.sm}>
