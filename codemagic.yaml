@@ -74,7 +74,9 @@ workflows:
       groups:
         - ios-signing
       node: 22
-      xcode: latest
+      # 1.5.0: Xcode 27 (latest) requires the UIScene lifecycle, which Expo SDK 57 does not use yet,
+      # so apps built with it close on launch on iOS 27. Build with Xcode 26 until the app moves to Expo SDK 58.
+      xcode: 26.4
       cocoapods: default
 
       vars:
@@ -180,7 +182,9 @@ workflows:
       groups:
         - ios-signing
       node: 22
-      xcode: latest
+      # 1.5.0: Xcode 27 (latest) requires the UIScene lifecycle, which Expo SDK 57 does not use yet,
+      # so apps built with it close on launch on iOS 27. Build with Xcode 26 until the app moves to Expo SDK 58.
+      xcode: 26.4
       cocoapods: default
 
       vars:

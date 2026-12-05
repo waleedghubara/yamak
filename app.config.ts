@@ -72,8 +72,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   userInterfaceStyle: 'automatic',
   ios: {
     bundleIdentifier: IOS_BUNDLE_IDENTIFIER,
-    // رقم البناء للآيفون: 1.5.0 انرفع مرة (1) وانهار — كل رفعة جديدة لنفس النسخة لازم رقم أعلى (IOS_BUILD_NUMBER يغلب عليه)
-    buildNumber: process.env.IOS_BUILD_NUMBER || '2',
+    // رقم البناء للآيفون: 1.5.0 انرفع بالبناء 1 و2 — كل رفعة جديدة لنفس النسخة لازم رقم أعلى (IOS_BUILD_NUMBER يغلب عليه)
+    buildNumber: process.env.IOS_BUILD_NUMBER || '3',
     supportsTablet: false,
     infoPlist: {
       ITSAppUsesNonExemptEncryption: false,

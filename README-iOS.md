@@ -14,7 +14,10 @@ One Expo codebase (Expo SDK 57, React Native 0.86, TypeScript) produces **two se
 - What's new and what was verified: see **CHANGES-1.5.0.md**.
 
 ## Build with Codemagic (what you use today)
-Nothing to change in `codemagic.yaml`:
+**Xcode 26.4, not `latest`.** `latest` is now Xcode 27, and apps built with the iOS 27 SDK must use the
+UIScene lifecycle or they close on launch on iOS 27. Expo SDK 57 (this app) does not use UIScene yet, so
+`codemagic.yaml` pins `xcode: 26.4` for the iOS workflows until the app moves to Expo SDK 58.
+
 
 - **customer-ios:** keep `LIVE_ACTIVITY: "1"` (live trip tracking on the lock screen and
   Dynamic Island) and `SHARING_EXTENSION: "0"`. The workflow already fetches the signing
