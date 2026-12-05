@@ -10,7 +10,8 @@ import { TRIP_NOTIFICATION_ID } from './device';
 const KEEP_TYPES = new Set(['notification', 'broadcast', 'game_morning', 'game_box_ready', 'game_goal_reached', 'game_birthday']);
 
 export async function clearStaleRideNotifications() {
-  if (Platform.OS === 'web') return;
+  // أندرويد بس: بالآيفون (1.5.0) التطبيقين انهاروا عند الفتح، وهذا النداء لنظام الآيفون هو المشتبه الأول
+  if (Platform.OS !== 'android') return;
   try {
     const shown = await Notifications.getPresentedNotificationsAsync();
     for (const n of shown) {
@@ -27,6 +28,7 @@ export async function clearStaleRideNotifications() {
 
 /** يشتغل مرة عند الفتح وكل ما يرجع التطبيق للواجهة */
 export function startNotificationCleanup(): () => void {
+  if (Platform.OS !== 'android') return () => {};
   clearStaleRideNotifications();
   const sub = AppState.addEventListener('change', (st) => {
     if (st === 'active') clearStaleRideNotifications();
